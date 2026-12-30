@@ -466,8 +466,9 @@ function cleanWorkout(w){
     const o = { name:e.name.trim().slice(0,80), sets:Math.min(20, Math.max(1, Math.round(numOr(e.sets,3)))) };
     for (const f of ["w","r","s","m","inc","at"]) { const n = numOr(e[f],-1); if (n >= 0) o[f] = n; }
     return o;
-  }).filter(Boolean);
-  return { id: typeof w.id === "string" && /^[\w-]+$/.test(w.id) ? w.id : newId(), name:String(w.name || "Workout").slice(0,60), ex };
+  }).filter(Boolean), name = String(w.name || "").trim();
+  if (!name && !ex.length) return null;                             // the app was closed on a brand new one
+  return { id: typeof w.id === "string" && /^[\w-]+$/.test(w.id) ? w.id : newId(), name:(name || "Workout").slice(0,60), ex };
 }
 /* Every log that comes in (this device, GitHub, a backup file) passes through here, so
    older formats are brought up to date and a damaged entry can't break the app. */
@@ -1048,10 +1049,11 @@ function undoable(msg, fn){
 }
 
 /* ═════ Rest timer ════════════════════════════════════════════════════ */
+/* `by` is the set that started it, so unticking that set by mistake stops it again. */
 let rest = null, restTick = null, audio = null, wake = null;
-function startRest(sec){
+function startRest(sec, by){
   if (!sec) return;
-  rest = { end:Date.now()+sec*1000, total:sec, rang:false };
+  rest = { end:Date.now()+sec*1000, total:sec, rang:false, by };
   if (S.prefs.sound) try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === "suspended") audio.resume(); } catch(e){}
   keepRest(); drawRest(); $("main").classList.add("resting"); stayAwake(true);
   clearInterval(restTick); restTick = setInterval(drawRest, 250);
@@ -1305,7 +1307,7 @@ function viewWorkout(){
     <h2 class="sr">Exercises</h2>${w.ex.map((e,i) => templateCard(w, e, i)).join("")}
     ${w.ex.length ? "" : `<section class="card empty"><h3>No exercises yet</h3><p>Add the lifts you do in this workout.</p></section>`}
     <div style="padding:0 14px 20px;display:grid;gap:8px"><button class="btn wide${w.ex.length ? "" : " pri"}" data-act="addtow">${icon("plus")}Add exercises</button>${w.ex.length ? `<button class="btn pri wide" data-act="backplan">Done</button>` : ""}</div>
-    <div class="list">${on ? "" : row("placew","cal","Put it on a day","", "", "acc", chev)}${row("copyw","copy","Make a copy","Handy for an A and B version")}${row("rmw","trash","Delete this workout","", "", "red")}</div></div>`;
+    <div class="list">${on ? "" : row("placew","cal","Put it on a day","", "", "acc", chev)}${w.ex.length ? row("copyw","copy","Make a copy","Handy for an A and B version") : ""}${row("rmw","trash","Delete this workout","", "", "red")}</div></div>`;
 }
 function stepper(label, i, f, v, step){
   return `<div class="st">${label}<div class="step"><button data-act="nudge" data-i="${i}" data-f="${f}" data-n="-${step}" aria-label="Fewer ${label.toLowerCase()}">${icon("minus")}</button><input class="f" type="text" inputmode="numeric" autocomplete="off" data-in="we" data-i="${i}" data-f="${f}" value="${showField(f === "s" ? "s" : "r", v)}" placeholder="${f === "s" ? "0:00" : "–"}" aria-label="${label}"><button data-act="nudge" data-i="${i}" data-f="${f}" data-n="${step}" aria-label="More ${label.toLowerCase()}">${icon("plus")}</button></div></div>`;
@@ -1666,7 +1668,7 @@ function clearSample(keep){
     S = { ...blank(), units:old.units, prefs:old.prefs, workouts:mine };
     for (const k of days) S.days[k] = old.days[k];
     if (keep) { S.custom = old.custom; S.lifts = old.lifts; if (ids.length) S.plan = { ...old.plan, on:old.plan.on && planListOf(old.plan).some(x => ids.includes(x)), week:only(old.plan.week), cycle:only(old.plan.cycle) }; }
-    resetViews(); tab = "log";
+    resetViews(); tab = "log"; if (!keep) stopRest();
   });
   scrollTo(0,0); if (syncOn()) syncNow();
 }
@@ -1761,7 +1763,7 @@ function finished(k, ei, si){
   const d = S.days[k], ex = d.ex[ei], st = ex.sets[si], rec = derive().stars[k+"|"+ei+"|"+si], more = d.ex.some(e => e.sets.some(s => !logged(s)));
   if (rec) toast(recordText(rec)+": "+say(st), { star:true });
   if (!live(k)) return;
-  if (more || !(d.wid || d.title)) { if (kindOfEx(ex) !== "cardio") startRest(S.prefs.rest); }
+  if (more || !(d.wid || d.title)) { if (kindOfEx(ex) !== "cardio") startRest(S.prefs.rest, k+"|"+ei+"|"+si); }
   else { stopRest(); toast((rec ? recordText(rec)+": "+say(st)+". " : "")+"All done, "+plural(daySets(k),"set")+(dayVol(k) ? " and "+whole(dayVol(k))+" "+U() : "")+".", { star:!!rec, label:"Add a note", run:() => focusNote() }); }
 }
 function focusNote(){ const t = $("main").querySelector('[data-in="note"]'); if (t) { t.focus({ preventScroll:true }); t.scrollIntoView({ block:"center", behavior:"smooth" }); } }
@@ -1813,7 +1815,7 @@ const ACT = {
   /* sets */
   tick(d, el, e){
     const k = logDate, ei = +d.ei, si = +d.si, ex = openDay(k).ex[ei], st = ex.sets[si], kind = kindOfEx(ex), had = logged(st), done = e.detail && pressed ? pressed === "true" : had;
-    if (done) { const u = {}; for (const f of ["w","r","s","m"]) if (st[f] > 0 || (f === "w" && st.w === 0)) u[f] = st[f]; Object.assign(st, { w:"", r:"", u }); delete st.s; delete st.m; return commit(); }
+    if (done) { const u = {}; for (const f of ["w","r","s","m"]) if (st[f] > 0 || (f === "w" && st.w === 0)) u[f] = st[f]; Object.assign(st, { w:"", r:"", u }); delete st.s; delete st.m; if (rest && rest.by === k+"|"+ei+"|"+si) stopRest(); return commit(); }
     fillSet(st, suggest(k, S.days[k], ex)[si], kind);
     commit();
     if (logged(st)) return had ? null : finished(k, ei, si);
@@ -1831,7 +1833,7 @@ const ACT = {
   exmenu(d){ openExMenu(logDate, +d.ei); }, lift(d){ openLift(d.n, d.back ? openLifts : null); }, liftmore(){ liftMore = true; drawSheet(); },
   moveex(d){ const x = openDay(logDate).ex, i = +d.ei, j = i+ +d.n; [x[i], x[j]] = [x[j], x[i]]; dismiss(); commit(); },
   rmex(d){ const ei = +d.ei, n = dayView(logDate).ex[ei].name; dismiss(); undoable("Removed "+n, () => dropEx(logDate, ei)); },
-  swapex(d){ const k = logDate, ei = +d.ei, was = dayView(k).ex[ei].name; openPicker({ title:"Swap "+was+" for…", multi:false, done:([n]) => undoable("Swapped to "+n, () => { const ex = openDay(k).ex[ei]; ex.name = n; delete ex.inc; ex.sets.forEach(s => { if (s.g) delete s.g.w; }); }) }); },
+  swapex(d){ const k = logDate, ei = +d.ei, was = dayView(k).ex[ei].name; openPicker({ title:"Swap "+was+" for…", multi:false, done:([n]) => undoable("Swapped to "+n, () => { const ex = openDay(k).ex[ei]; ex.name = n; delete ex.inc; ex.sets.forEach(s => { delete s.u; if (s.g) delete s.g.w; if (s.g && !Object.keys(s.g).length) delete s.g; }); }) }); },
   warmup(d){
     const k = logDate, day = openDay(k), ex = day.ex[+d.ei], n = ex.sets.filter(s => s.warm).length, i = ex.sets.findIndex(s => !s.warm), top = i < 0 ? 0 : ex.sets[i].w || suggest(k,day,ex)[i].w || 0, step = lightStep();
     const w = Math.round(top*([.5,.7,.85][n] || .85)/step)*step; ex.sets.splice(n, 0, { ...emptySet(), warm:true, g:{ ...(w > 0 ? { w } : {}), r:[8,5,3][n] || 3 } }); dismiss(); commit();
@@ -1845,7 +1847,7 @@ const ACT = {
   fillplan(){ const d = Object.assign(stamp(logDate), planFor(logDate) || {}); delete d.skip; commit(); }, unskip(){ delete stamp(logDate).skip; tidyDay(logDate); commit(); },
   tickall(){ const k = logDate; dismiss(); undoable(() => S.days[k].ex.every(e => e.sets.every(logged)) ? "Ticked everything" : "Ticked what had numbers. The rest is still open.", () => { const d = openDay(k); for (const ex of d.ex) ex.sets.forEach((st,i) => { if (!logged(st)) fillSet(st, suggest(k,d,ex)[i], kindOfEx(ex)); }); }); },
   dropleft(){ const k = logDate; undoable("Removed the open sets", () => { const d = openDay(k); d.ex.forEach(e => { e.sets = e.sets.filter(logged); }); d.ex = d.ex.filter(e => e.sets.length); tidyDay(k); }); },
-  clearday(){ const k = logDate; dismiss(); undoable("Workout deleted", () => emptyOut(k)); },
+  clearday(){ const k = logDate; dismiss(); if (live(k)) stopRest(); undoable("Workout deleted", () => emptyOut(k)); },
   skip(){ const k = logDate; dismiss(); undoable("Day off", () => emptyOut(k)); },
   replan(){ const k = logDate; dismiss(); undoable("Back to the plan", () => { const d = stamp(k); d.ex = []; tidyDay(k); }); },
   later(){
@@ -1877,7 +1879,7 @@ const ACT = {
   backplan(){ const w = leaveEditor(); render(); scrollTo(0,0); if (w && w.ex.length && !planList().includes(w.id)) openPlace(w.id, true); },
   addtow(){ const id = editing; openPicker({ title:"Add exercises", done:n => { const w = workout(id); w.ex.push(...n.map(planLift)); commit(); scrollToCard("t-"+n[0]+"-"+(w.ex.filter(e => e.name === n[0]).length-1)); } }); },
   placew(){ openPlace(editing); }, placeon(d){ const l = planList(), i = +d.i; l[i] = l[i] === d.id ? null : d.id; if (l[i] && !S.plan.on) S.plan.on = true; commit(); },
-  copyw(){ const w = workout(editing), c = { id:newId(), name:freeName(w.name || autoTitle(w.ex)), ex:w.ex.map(e => ({ ...e })) }; S.workouts.push(c); editing = c.id; commit(); scrollTo(0,0); toast("Copied. You're editing the copy."); },
+  copyw(){ const w = leaveEditor(); if (!w) return commit(); const c = { id:newId(), name:freeName(w.name), ex:w.ex.map(e => ({ ...e })) }; S.workouts.push(c); editing = c.id; commit(); scrollTo(0,0); toast("Copied. You're editing the copy."); },
   rmw(){ const w = workout(editing); undoable("Deleted "+(w.name || "the workout"), () => { dropWorkout(w.id); editing = null; }); scrollTo(0,0); },
   nudge(d){ const e = workout(editing).ex[+d.i], f = d.f, n = +d.n, [lo, hi, start] = { sets:[1,20,3], r:[1,100,8], s:[5,3600,30] }[f]; e[f] = e[f] === undefined ? start : Math.min(hi, Math.max(lo, e[f]+n)); commit(); },
   movew(d){ const x = workout(editing).ex, i = +d.i, j = i+ +d.n; if (!x[j]) return; [x[i], x[j]] = [x[j], x[i]]; commit(); },
@@ -1901,7 +1903,7 @@ const ACT = {
   savelift(d){ const m = pick.make, to = m.name.trim(); if (!to) return $("shBody").querySelector("input").focus(); const merge = to !== d.n && isKnown(to); dismiss(); undoable(merge ? "Merged into "+to : "Saved", () => { renameLift(d.n, to); setLift(to, m.group, m.kind); }); },
 
   /* rest timer */
-  restmenu(){ openRest(); }, rest(d){ S.prefs.rest = +d.n; if (rest && !rest.rang) { if (S.prefs.rest) startRest(S.prefs.rest); else stopRest(); } commit(); }, sound(){ S.prefs.sound = !S.prefs.sound; commit(); },
+  restmenu(){ openRest(); }, rest(d){ S.prefs.rest = +d.n; if (rest && !rest.rang) { if (S.prefs.rest) startRest(S.prefs.rest, rest.by); else stopRest(); } commit(); }, sound(){ S.prefs.sound = !S.prefs.sound; commit(); },
   restnow(){ dismiss(); startRest(S.prefs.rest); }, restadd(){ if (rest) { rest.end += 30000; rest.total += 30; keepRest(); drawRest(); } }, restskip(){ stopRest(); },
 
   /* settings */
@@ -1914,7 +1916,7 @@ const ACT = {
   restore(d){ const f = form.found, add = d.id === "add"; dismiss(); undoable(add ? "Added to your log" : "Backup restored", () => { S = add ? combine(S, f) : f; resetViews(); }); },
   demo(){ S = buildDemo(); save(); resetViews(); go("log"); },
   "wipe-demo"(){ openStartFresh(); }, clearsample(d){ dismiss(); clearSample(!!d.n); },
-  "wipe-open"(){ openWipe(); }, "wipe-all"(){ dismiss(); undoable("Everything deleted", () => { S = { ...blank(), units:S.units, prefs:S.prefs }; resetViews(); }); },
+  "wipe-open"(){ openWipe(); }, "wipe-all"(){ dismiss(); undoable("Everything deleted", () => { S = { ...blank(), units:S.units, prefs:S.prefs }; resetViews(); stopRest(); }); },
 
   /* GitHub */
   "connect-open"(){ openConnect(); }, syncnow(){ syncNow(); }, resolve(){ openConflict(); },
@@ -1969,7 +1971,7 @@ function typeSet(el, d){
   else {
     const n = f === "s" ? readClock(el.value, kindOfEx(ex)) : readNumber(el.value);
     if (f === "w") st.w = n;
-    else if (k > today()) { const g = st.g = { ...(st.g || {}) }; if (n > 0) g[f] = n; else delete g[f]; }        // a day ahead: it's a plan, not a result
+    else if (k > today()) { const g = st.g = { ...(st.g || {}) }; if (n > 0) g[f] = n; else delete g[f]; if (!Object.keys(g).length) delete st.g; }        // a day ahead: it's a plan, not a result
     else if (n > 0) st[f] = n; else if (f === "r") st.r = ""; else delete st[f];
   }
   save(true);
