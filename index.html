@@ -1818,7 +1818,7 @@ const ACT = {
     if (done) { const u = {}; for (const f of ["w","r","s","m"]) if (st[f] > 0 || (f === "w" && st.w === 0)) u[f] = st[f]; Object.assign(st, { w:"", r:"", u }); delete st.s; delete st.m; if (rest && rest.by === k+"|"+ei+"|"+si) stopRest(); return commit(); }
     fillSet(st, suggest(k, S.days[k], ex)[si], kind);
     commit();
-    if (logged(st)) return had ? null : finished(k, ei, si);
+    if (logged(st)) { if (!had || !wasDone) { wasDone = true; finished(k, ei, si); } return; }
     const box = $("main").querySelector(`input[data-ei="${ei}"][data-si="${si}"]:not([data-f="w"])`); if (box) box.focus();
     toast(kind === "cardio" ? "Enter a distance or a time first." : kind === "time" ? "Enter how long you held it first." : "Enter your reps first.");
   },
@@ -1942,7 +1942,11 @@ const ACT = {
 function emptyOut(k){ const d = stamp(k); d.ex = []; delete d.skip; if (k >= today() && plannedWorkout(k)) d.skip = true; tidyDay(k); }
 
 let pressed = null;                                                // what the tick showed when your finger went down
-document.addEventListener("pointerdown", e => { const t = e.target.closest && e.target.closest('[data-act="tick"]'); pressed = t ? t.getAttribute("aria-pressed") : null; }, true);
+document.addEventListener("pointerdown", e => {
+  const t = e.target.closest && e.target.closest('[data-act="tick"]'), at = (document.activeElement || {}).dataset || {};
+  pressed = t ? t.getAttribute("aria-pressed") : null;
+  if (t && !wasDone && at.f && at.ei === t.dataset.ei && at.si === t.dataset.si) pressed = "false";      // you've just typed this set in: the tap means "done", even if the screen got there first
+}, true);
 document.addEventListener("click", e => {
   if (e.target.id === "scrim") return closeSheet();
   const el = e.target.closest("[data-act]"); if (el && !el.disabled && ACT[el.dataset.act]) ACT[el.dataset.act](el.dataset, el, e);
