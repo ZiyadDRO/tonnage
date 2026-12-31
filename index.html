@@ -402,7 +402,9 @@ function clock(s){
   s = Math.round(s); const h = Math.floor(s/3600), m = Math.floor(s/60)%60;
   return (h ? h+":"+pad2(m) : m)+":"+pad2(s%60);
 }
-const e1rm = (w,r) => r <= 1 ? w : w * (1 + r/30);                            // Epley
+/* Estimated max (Epley), counting the reps you had left: RPE 8 means two more. A set without an RPE
+   is taken as all-out. One all-out rep is the weight itself, and up to two reps it climbs evenly. */
+const e1rm = s => { const n = s.r + (s.rpe ? 10-Math.max(5, s.rpe) : 0); return s.w * (n <= 1 ? 1 : n < 2 ? 1+(n-1)/15 : 1+n/30); };
 
 /* ═════ Your log (S) ══════════════════════════════════════════════════
    S.days["2026-12-30"] = {
@@ -429,14 +431,16 @@ function blank(){
     plan:{ on:false, mode:"week", week:Array(7).fill(null), cycle:[null,null,null], start:ymd(new Date()) },
     prefs:{ rest:120, sound:true, rpe:true, weekStart:0 } };
 }
+/* The first version refused 0, so tiny weights like 0.01 were typed in its place. They mean 0. */
+const noTiny = w => w > 0 && w < .5 ? 0 : w;
 function cleanSet(x){
   x = isObj(x) ? x : {};
-  const w = numOr(x.w,""), r = numOr(x.r,0), rpe = numOr(x.rpe,0), s = numOr(x.s,0), m = numOr(x.m,0);
+  const w = noTiny(numOr(x.w,"")), r = numOr(x.r,0), rpe = numOr(x.rpe,0), s = numOr(x.s,0), m = numOr(x.m,0);
   const o = { w: w === "" || w < 0 ? "" : w, r: r > 0 ? r : "", rpe: rpe > 0 ? Math.min(10,rpe) : "" };
   if (s > 0) o.s = s; if (m > 0) o.m = m; if (x.warm) o.warm = true;
   if (fromV1 && o.w === 0 && !logged(o)) o.w = "";   // the first version stored an emptied weight box as 0
   for (const p of ["g","u"]) if (isObj(x[p])) {
-    const g = {}; for (const f of ["w","r","s","m"]) { const n = numOr(x[p][f],-1); if (n >= 0) g[f] = n; }
+    const g = {}; for (const f of ["w","r","s","m"]) { const n = numOr(x[p][f],-1); if (n >= 0) g[f] = f === "w" ? noTiny(n) : n; }
     if (Object.keys(g).length) o[p] = g;
   }
   return o;
@@ -464,7 +468,7 @@ function cleanWorkout(w){
   const ex = (Array.isArray(w.ex) ? w.ex : []).map(e => {
     if (!isObj(e) || typeof e.name !== "string" || !e.name.trim()) return null;
     const o = { name:e.name.trim().slice(0,80), sets:Math.min(20, Math.max(1, Math.round(numOr(e.sets,3)))) };
-    for (const f of ["w","r","s","m","inc","at"]) { const n = numOr(e[f],-1); if (n >= 0) o[f] = n; }
+    for (const f of ["w","r","s","m","inc","at"]) { const n = numOr(e[f],-1); if (n >= 0) o[f] = f === "w" ? noTiny(n) : n; }
     return o;
   }).filter(Boolean), name = String(w.name || "").trim();
   if (!name && !ex.length) return null;                             // the app was closed on a brand new one
@@ -551,6 +555,7 @@ function sayers(sets){
   return parts.map(p => p.t || (p.w > 0 ? nice(p.w)+" × " : "")+p.v.join(", ")+(p.reps && !(p.w > 0) ? (p.v.join() === "1" ? " rep" : " reps") : "")).join(" · ");
 }
 const say = st => sayers([st]);
+const sayRpe = st => say(st)+(st.rpe ? " at RPE "+st.rpe : S.prefs.rpe ? ", no RPE" : "");
 const exVol = ex => ex.sets.reduce((a,s) => a+volOf(s), 0);
 const dayVol = k => S.days[k] ? S.days[k].ex.reduce((a,e) => a+exVol(e), 0) : 0;
 const daySets = k => S.days[k] ? S.days[k].ex.reduce((a,e) => a+e.sets.filter(works).length, 0) : 0;
@@ -589,7 +594,7 @@ function derive(){
           if (!rivals.length) won.push("heavy"); else if (rivals.every(x => st.s > x.s)) won.push("long");
           b.holds.push({ w, s:st.s });
         } else if (w > 0) {
-          const e = e1rm(w, st.r);
+          const e = e1rm(st);
           if (w > b.w) won.push("heavy"); if (e > b.e + 1e-6) won.push("max");
           b.w = Math.max(b.w, w); b.e = Math.max(b.e, e); b.r = Math.max(b.r, st.r);
         } else {
@@ -1126,14 +1131,14 @@ function trend(name){
   const heavy = h.filter(s => s.work.some(x => x.w > 0)).length;
   if (heavy*2 < h.length || !heavy) return make("Most reps in a set", s => s.w > 0 ? 0 : s.r || 0, v => plural(v,"rep"));
   if (kindOf(name) === "bw") return make("Heaviest added weight", s => s.w || 0, v => nice(v)+" "+U());
-  return make("Estimated max", s => s.w > 0 ? e1rm(s.w, s.r) : 0, v => whole(v)+" "+U());
+  return make("Estimated max", s => s.w > 0 && s.r > 0 ? e1rm(s) : 0, v => whole(v)+" "+U());
 }
 function trendBlock(id, name){
   const t = trend(name);
   if (t.pts.length < 2) return `<p class="sub" style="padding:18px 0 8px">Do this lift on two different days and its trend shows up here.</p>`;
   CHART[id] = W => lineChart(id, W, trend(name).pts, { ...t, name:t.title+" for "+name+" over time" });
   const p = picked(id, t.pts);
-  return `<div class="read"><b>${esc(t.fmt(p.v))}</b><span>${esc(t.title.toLowerCase())}, ${shortDate(p.key)}${/max|added/.test(t.title) ? " ("+esc(say(p.top))+")" : ""}</span></div><div data-own data-chart="${id}" style="min-height:176px"></div>`;
+  return `<div class="read"><b>${esc(t.fmt(p.v))}</b><span>${esc(t.title.toLowerCase())}, ${shortDate(p.key)}${/max|added/.test(t.title) ? " ("+esc((/max/.test(t.title) ? sayRpe : say)(p.top))+")" : ""}</span></div><div data-own data-chart="${id}" style="min-height:176px"></div>`;
 }
 
 /* ═════ Shared bits ═══════════════════════════════════════════════════ */
@@ -1348,15 +1353,15 @@ function viewStats(){
     <div class="side" data-key="r"><section class="card"><h3>One lift over time</h3><select class="in" data-ch="statlift" aria-label="Pick a lift" style="margin-top:12px">${mine.slice().sort().map(n => `<option${n === statLift ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>${trendBlock("stat", statLift)}<button class="link" data-act="lift" data-n="${esc(statLift)}">All sessions and bests</button></section>
       ${bw.length > 1 ? `<section class="card"><h3>Body weight</h3><div class="read"><b>${nice(pb.v)} ${U()}</b><span>${shortDate(pb.key)}</span></div><div data-own data-chart="bw" style="min-height:176px"></div></section>` : ""}
       ${feel.length > 1 ? `<section class="card"><h3>How you felt</h3><div class="read"><b>${FEEL[pf.v]}</b><span>${shortDate(pf.key)}</span></div><div data-own data-chart="feel" style="min-height:176px"></div></section>` : ""}</div></div>
-    <div class="h2"><h2>Records</h2><span>${plural(recent.length,"record")} so far</span></div>
-    ${recent.length ? `<div class="list narrow">${recent.slice(0,10).map(r => `<button class="li" data-act="lift" data-n="${esc(r.name)}"><span class="medal">${icon("star")}</span><div class="t"><b>${esc(r.name)}</b><span>${recordText(r.kinds)}, ${shortDate(r.key)}</span></div><span class="r" style="color:var(--ink);font-weight:600">${esc(say(r.st))}</span></button>`).join("")}</div>` : `<section class="card narrow"><p class="sub">Beat something you've done before and it lands here.</p></section>`}
+    <div class="h2"><h2>Records</h2><span>${recent.length > 10 ? "Latest 10 of "+recent.length : plural(recent.length,"record")+" so far"}</span></div>
+    ${recent.length ? `<div class="list narrow">${recent.slice(0,10).map(r => `<button class="li" data-act="lift" data-n="${esc(r.name)}"><span class="medal">${icon("star")}</span><div class="t"><b>${esc(r.name)}</b><span>${recordText(r.kinds)}, ${shortDate(r.key)}</span></div><span class="r" style="color:var(--ink);font-weight:600">${esc(say(r.st))}</span></button>`).join("")}${row("records","stats","See all your records","Search, or filter by muscle group and type.", "", "acc", chev)}</div>` : `<section class="card narrow"><p class="sub">Beat something you've done before and it lands here.</p></section><div class="list narrow">${row("records","stats","See your best for each lift","", "", "acc", chev)}</div>`}
     <section class="card narrow"><details class="more" style="margin:0;border:0;padding:0"><summary style="padding:2px 0">How these numbers are worked out</summary>${facts()}</details></section>`;
 }
 function facts(){
   return `<div class="facts" style="padding-top:10px"><div><b>What counts</b><p>A set counts once it has reps, a time or a distance. Weight can be 0. Warm-ups never count.</p></div>
     <div><b>Volume</b><p>Weight × reps, added up over every set. A set at 0 ${U()} still counts as a set but adds nothing to volume.</p></div>
-    <div><b>Estimated max</b><p>Weight × (1 + reps ÷ 30), from your best set of the day. A single counts as is. So 185 × 6 gives 185 × 1.2 = 222.</p></div>
-    <div><b>Records</b><p>A set that beats every earlier day for that lift: heaviest weight, best estimated max, or most reps when the weight is 0. The first day you do a lift is the starting point, so it isn't a record.</p></div>
+    <div><b>Estimated max</b><p>Weight × (1 + reps ÷ 30), from your best set of the day. Reps you had left count too: RPE 8 means two more. So 185 × 4 at RPE 8 counts as 6 reps: 185 × 1.2 = 222. A set without an RPE is taken as all-out, and a single at RPE 10 is your max as is.</p></div>
+    <div><b>Records</b><p>A set that beats every earlier day for that lift: heaviest weight, best estimated max, or most reps when the weight is 0. The first day you do a lift is the starting point, so it isn't a record, but it does show under “Best per lift”.</p></div>
     <div><b>Grey numbers</b><p>Your plan's numbers first. Where the plan leaves weight open, the same set from last time, skipping deload days. If you chose to add weight, it's added once every planned rep was hit last time, and a weight typed in the plan is only the starting point. On a deload day the weight drops to 60%, rounded to the nearest ${lightStep()} ${U()}.</p></div>
     <div><b>This week so far</b><p>Compared with last week up to the same day, so a Tuesday isn't measured against a full week. Today joins in once you log something.</p></div></div>`;
 }
@@ -1509,9 +1514,29 @@ function bests(name){
   top("Fastest pace", s => s.m > 0 && s.s > 0 ? 1e6/(s.s/s.m) : 0, b => clock(b.st.s/b.st.m)+" per "+DU());
   top("Longest", s => s.s > 0 && !(s.m > 0) ? s.s : 0, b => clock(b.v)+(b.st.w > 0 ? " with "+nice(b.st.w)+" "+U() : ""));
   top("Heaviest", s => s.r > 0 ? s.w || 0 : 0, b => say(b.st));
-  top("Estimated max", s => s.r > 0 && s.w > 0 ? e1rm(s.w,s.r) : 0, b => whole(b.v)+" "+U()+", from "+say(b.st));
+  top("Estimated max", s => s.r > 0 && s.w > 0 ? e1rm(s) : 0, b => whole(b.v)+" "+U()+", from "+sayRpe(b.st));
   top("Most reps in a set", s => s.r > 0 ? s.r : 0, b => say(b.st));
   return out;
+}
+/* ═════ Sheet: every record, with filters ═════════════════════════════ */
+const REC = { heavy:["Heaviest",["heavy"],["Heaviest"]], max:["Estimated max",["max"],["Estimated max"]], reps:["Most reps",["reps"],["Most reps in a set"]], time:["Time and distance",["long","far"],["Farthest","Fastest pace","Longest"]] };
+let recs = { mode:"best", q:"", group:"", type:"" };
+function recordRows(type){
+  const words = widen(recs.q), fits = n => (!recs.group || groupOf(n) === recs.group) && hits(n,words);
+  if (recs.mode === "best") return yourLifts().filter(fits).sort((a,b) => a.localeCompare(b)).map(n => ({ name:n, lines:bests(n).filter(b => !type || REC[type][2].includes(b[0])).map(([l,v,k]) => l+": "+v+", "+shortDate(k)) })).filter(r => r.lines.length);
+  return derive().records.filter(r => fits(r.name)).map(r => ({ ...r, kinds:type ? r.kinds.filter(k => REC[type][1].includes(k)) : r.kinds })).filter(r => r.kinds.length).reverse()
+    .map(r => ({ name:r.name, star:true, lines:[...r.kinds.map(k => recordText([k])+(k === "max" ? ": "+whole(e1rm(r.st))+" "+U() : "")), sayRpe(r.st)+", "+shortDate(r.key)] }));
+}
+const drawRecords = () => { drawSheet(); $("shBody").scrollTop = 0; };
+function openRecords(at){
+  const groups = GROUPS.filter(g => yourLifts().some(n => groupOf(n) === g)); if (!groups.includes(recs.group)) recs.group = "";
+  const pills = (act, list, on) => `<div class="fil" style="padding-bottom:0">${list.map(([id,l]) => `<button data-act="${act}" data-id="${id}" aria-pressed="${id === on}">${l}</button>`).join("")}</div>`;
+  openSheet({ title:"Records",
+    top:() => `<div class="card" style="padding:0;margin:0 0 10px;box-shadow:none;background:none">${seg("recmode", [["best","Best per lift"],["all","Every record"]], recs.mode)}</div><input class="in" type="search" data-in="recq" value="${esc(recs.q)}" placeholder="Search your lifts" aria-label="Search your lifts" autocomplete="off" spellcheck="false">
+      ${groups.length > 1 ? pills("recgroup", [["","All muscles"], ...groups.map(g => [g,g])], recs.group) : ""}${pills("rectype", [["","All types"], ...Object.keys(REC).map(k => [k,REC[k][0]])], recs.type)}`,
+    body:() => { const l = recordRows(recs.type);
+      return `<div class="h2"><h2>${recs.mode === "best" ? "Best per lift" : "Newest first"}</h2><span>${plural(l.length, recs.mode === "best" ? "lift" : "record")}</span></div>`+(l.length ? `<div class="list">${l.map(r => `<button class="li" data-act="lift" data-back="rec" data-n="${esc(r.name)}">${r.star ? `<span class="medal">${icon("star")}</span>` : ""}<div class="t"><b>${esc(r.name)}</b>${r.lines.map(x => `<span>${esc(x)}</span>`).join("")}</div>${chev}</button>`).join("")}</div>` : `<p class="sub" style="padding:10px 0">${recs.q || recs.group || recs.type ? "Nothing matches. Try another filter." : "Beat something you've done before and it lands here."}</p>`); } });
+  if (at) $("shBody").scrollTop = at;
 }
 let liftMore = false;
 function openLift(name, back){
@@ -1830,7 +1855,7 @@ const ACT = {
 
   /* exercises on a day */
   add(){ const k = logDate; openPicker({ title:"Add exercise", done:n => addLifts(k,n) }); },
-  exmenu(d){ openExMenu(logDate, +d.ei); }, lift(d){ openLift(d.n, d.back ? openLifts : null); }, liftmore(){ liftMore = true; drawSheet(); },
+  exmenu(d){ openExMenu(logDate, +d.ei); }, lift(d){ const at = $("shBody").scrollTop; openLift(d.n, d.back === "rec" ? () => openRecords(at) : d.back ? openLifts : null); }, liftmore(){ liftMore = true; drawSheet(); },
   moveex(d){ const x = openDay(logDate).ex, i = +d.ei, j = i+ +d.n; [x[i], x[j]] = [x[j], x[i]]; dismiss(); commit(); },
   rmex(d){ const ei = +d.ei, n = dayView(logDate).ex[ei].name; dismiss(); undoable("Removed "+n, () => dropEx(logDate, ei)); },
   swapex(d){ const k = logDate, ei = +d.ei, was = dayView(k).ex[ei].name; openPicker({ title:"Swap "+was+" for…", multi:false, done:([n]) => undoable("Swapped to "+n, () => { const ex = openDay(k).ex[ei]; ex.name = n; delete ex.inc; ex.sets.forEach(s => { delete s.u; if (s.g) delete s.g.w; if (s.g && !Object.keys(s.g).length) delete s.g; }); }) }); },
@@ -1889,6 +1914,7 @@ const ACT = {
   metric(d){ statMetric = d.id; render(); }, bar(d){ statWeek = +d.i; render(); },
 
   /* choosing and editing exercises */
+  records(){ recs = { mode:"best", q:"", group:"", type:"" }; openRecords(); }, recmode(d){ recs.mode = d.id; drawRecords(); }, recgroup(d){ recs.group = d.id; drawRecords(); }, rectype(d){ recs.type = d.id; drawRecords(); },
   pkgroup(d){ pick.group = d.id; drawSheet(); $("shBody").scrollTop = 0; },
   pkitem(d){ if (!pick.multi) { const f = pick.done; dismiss(); return f([d.n]); } const i = pick.on.indexOf(d.n); if (i < 0) pick.on.push(d.n); else pick.on.splice(i,1); drawSheet(); },
   pkdone(){ const { done, on } = pick; dismiss(); done(on); },
@@ -1959,7 +1985,7 @@ const TYPED = {
   note(el, d){ tidyText(stamp(d.k), "note", el.value); tidyDay(d.k); save(true); growNotes(); },
   bw(el, d){ const n = readNumber(el.value), x = stamp(d.k); if (n > 0) x.bw = n; else delete x.bw; tidyDay(d.k); save(true); },
   cue(el, d){ const l = { ...(own(S.lifts,d.n) || {}) }; tidyText(l, "note", el.value); if (Object.keys(l).length) S.lifts[d.n] = l; else delete S.lifts[d.n]; save(true); growNotes(); },
-  nq(el){ noteQuery = el.value; render(); }, pkq(el){ pick.q = el.value; drawSheet(); $("shBody").scrollTop = 0; }, mkname(el){ pick.make.name = el.value; drawSheet(); },
+  nq(el){ noteQuery = el.value; render(); }, recq(el){ recs.q = el.value; drawRecords(); }, pkq(el){ pick.q = el.value; drawSheet(); $("shBody").scrollTop = 0; }, mkname(el){ pick.make.name = el.value; drawSheet(); },
   wname(el){ const w = workout(editing); if (w) { w.name = el.value.slice(0,60); save(true); } },
   we(el, d){
     const e = workout(editing) && workout(editing).ex[+d.i]; if (!e) return; const f = d.f, n = f === "s" ? readClock(el.value, kindOf(e.name)) : readNumber(el.value);
