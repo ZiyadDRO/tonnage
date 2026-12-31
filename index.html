@@ -402,9 +402,9 @@ function clock(s){
   s = Math.round(s); const h = Math.floor(s/3600), m = Math.floor(s/60)%60;
   return (h ? h+":"+pad2(m) : m)+":"+pad2(s%60);
 }
-/* Estimated max (Epley), counting the reps you had left: RPE 8 means two more. A set without an RPE
-   is taken as all-out. One all-out rep is the weight itself, and up to two reps it climbs evenly. */
-const e1rm = s => { const n = s.r + (s.rpe ? 10-Math.max(5, s.rpe) : 0); return s.w * (n <= 1 ? 1 : n < 2 ? 1+(n-1)/15 : 1+n/30); };
+/* Estimated max, counting the reps you had left: RPE 8 means two more. A set without an RPE is taken
+   as all-out. Kept on the low side: Brzycki up to 10 reps, Epley above, whichever is lower. */
+const e1rm = s => { const n = s.r + (s.rpe ? 10-Math.max(5, s.rpe) : 0); return s.w * (n <= 1 ? 1 : n <= 10 ? 36/(37-n) : 1+n/30); };
 
 /* ═════ Your log (S) ══════════════════════════════════════════════════
    S.days["2026-12-30"] = {
@@ -1360,7 +1360,7 @@ function viewStats(){
 function facts(){
   return `<div class="facts" style="padding-top:10px"><div><b>What counts</b><p>A set counts once it has reps, a time or a distance. Weight can be 0. Warm-ups never count.</p></div>
     <div><b>Volume</b><p>Weight × reps, added up over every set. A set at 0 ${U()} still counts as a set but adds nothing to volume.</p></div>
-    <div><b>Estimated max</b><p>Weight × (1 + reps ÷ 30), from your best set of the day. Reps you had left count too: RPE 8 means two more. So 185 × 4 at RPE 8 counts as 6 reps: 185 × 1.2 = 222. A set without an RPE is taken as all-out, and a single at RPE 10 is your max as is.</p></div>
+    <div><b>Estimated max</b><p>Weight × 36 ÷ (37 − reps), from your best set of the day. Reps you had left count too: RPE 8 means two more. So 185 × 4 at RPE 8 counts as 6 reps: 185 × 36 ÷ 31 = 215. Above 10 reps it's weight × (1 + reps ÷ 30), which comes out lower there. A set without an RPE is taken as all-out, and a single at RPE 10 is your max as is.</p></div>
     <div><b>Records</b><p>A set that beats every earlier day for that lift: heaviest weight, best estimated max, or most reps when the weight is 0. The first day you do a lift is the starting point, so it isn't a record, but it does show under “Best per lift”.</p></div>
     <div><b>Grey numbers</b><p>Your plan's numbers first. Where the plan leaves weight open, the same set from last time, skipping deload days. If you chose to add weight, it's added once every planned rep was hit last time, and a weight typed in the plan is only the starting point. On a deload day the weight drops to 60%, rounded to the nearest ${lightStep()} ${U()}.</p></div>
     <div><b>This week so far</b><p>Compared with last week up to the same day, so a Tuesday isn't measured against a full week. Today joins in once you log something.</p></div></div>`;
